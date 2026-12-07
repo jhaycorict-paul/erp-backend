@@ -20,7 +20,7 @@ export async function processBiometricDtr(): Promise<void> {
         employeeId,
         CAST(attendanceDateTime AS DATE) AS attendanceDate,
         MIN(CASE WHEN inOutMode = 0 THEN attendanceDateTime END) AS clockInAt,
-        MIN(CASE WHEN inOutMode = 1 THEN attendanceDateTime END) AS clockOutAt
+        MAX(CASE WHEN inOutMode = 1 THEN attendanceDateTime END) AS clockOutAt
       FROM dbo.test_biometric_logs
       WHERE inOutMode IN (0, 1)
       GROUP BY
@@ -113,11 +113,11 @@ export async function processBiometricDtr(): Promise<void> {
               ? clockInAt
               : current.clockInAt;
 
-          // Preserve the earliest Clock Out.
+          // Preserve the latest Clock Out.
           finalClockOutAt =
             !current.clockOutAt ||
             (clockOutAt &&
-              new Date(clockOutAt).getTime() <
+              new Date(clockOutAt).getTime() >
                 new Date(current.clockOutAt).getTime())
               ? clockOutAt
               : current.clockOutAt;
