@@ -142,7 +142,7 @@ app.post("/api/auth/register", async (req, res) => {
       .request()
       .input("Email", sql.NVarChar(255), normalizedEmail).query(`
                 SELECT TOP 1 UserID
-                FROM [test-users]
+                FROM [Clone_InvProc].[dbo].[test-users]
                 WHERE Email = @Email
             `);
 
@@ -172,7 +172,7 @@ app.post("/api/auth/register", async (req, res) => {
       .input("CompanyCode", sql.VarChar(10), company)
       .input("PasswordHash", sql.NVarChar(255), passwordHash)
       .input("AgreedToTerms", sql.Bit, true).query(`
-                INSERT INTO [test-users]
+                INSERT INTO [Clone_InvProc].[dbo].[test-users]
                 (
                     FirstName,
                     MiddleName,
@@ -267,7 +267,7 @@ app.post("/api/auth/login", async (req, res) => {
           PasswordHash,
           AccountStatus,
           CreatedAt
-        FROM [test-users]
+        FROM [Clone_InvProc].[dbo].[test-users]
         WHERE Email = @Email
       `);
 
@@ -360,7 +360,7 @@ app.get("/api/users", authenticateToken, async (_req, res) => {
                 CompanyCode,
                 AccountStatus,
                 CreatedAt
-            FROM [dbo].[test-users]
+            FROM [Clone_InvProc].[dbo].[test-users]
             ORDER BY CreatedAt DESC
         `);
 
@@ -453,7 +453,7 @@ app.post("/api/dtr", authenticateToken, async (req, res) => {
       .input("Status", sql.NVarChar(30), status)
       .input("TimeIn", sql.VarChar(8), normalizeTime(timeIn))
       .input("TimeOut", sql.VarChar(8), normalizeTime(timeOut)).query(`
-        INSERT INTO [dbo].[test-dtr]
+        INSERT INTO [Clone_InvProc].[dbo].[test-dtr]
         (
           UserID,
           WorkDate,
@@ -540,7 +540,7 @@ app.get("/api/biometric/dtr", authenticateToken, async (req, res) => {
           status,
           createdAt,
           updatedAt
-        FROM dbo.test_biometric_dtr
+        FROM dbo.HR_BiometricDTR
         WHERE
           (@AttendanceDate IS NULL OR attendanceDate = @AttendanceDate)
         ORDER BY
@@ -719,7 +719,7 @@ app.get("/api/biometric/logs", authenticateToken, async (req, res) => {
         workCode,
         deviceIp,
         importedAt
-      FROM dbo.test_biometric_logs
+      FROM dbo.HR_BiometricLogs
       ORDER BY attendanceDateTime DESC;
     `);
 

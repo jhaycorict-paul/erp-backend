@@ -21,7 +21,7 @@ export async function processBiometricDtr(): Promise<void> {
         CAST(attendanceDateTime AS DATE) AS attendanceDate,
         MIN(CASE WHEN inOutMode = 0 THEN attendanceDateTime END) AS clockInAt,
         MAX(CASE WHEN inOutMode = 1 THEN attendanceDateTime END) AS clockOutAt
-      FROM dbo.test_biometric_logs
+      FROM dbo.HR_BiometricLogs
       WHERE inOutMode IN (0, 1)
       GROUP BY
         employeeId,
@@ -69,7 +69,7 @@ export async function processBiometricDtr(): Promise<void> {
               clockInAt,
               clockOutAt,
               status
-            FROM dbo.test_biometric_dtr WITH (UPDLOCK, HOLDLOCK)
+            FROM dbo.HR_BiometricDTR WITH (UPDLOCK, HOLDLOCK)
             WHERE employeeId = @employeeId
               AND attendanceDate = @attendanceDate;
           `);
@@ -82,7 +82,7 @@ export async function processBiometricDtr(): Promise<void> {
             .input("clockInAt", finalClockInAt)
             .input("clockOutAt", finalClockOutAt)
             .input("status", finalStatus).query(`
-              INSERT INTO dbo.test_biometric_dtr
+              INSERT INTO dbo.HR_BiometricDTR
               (
                 employeeId,
                 attendanceDate,
@@ -159,7 +159,7 @@ export async function processBiometricDtr(): Promise<void> {
               .input("clockInAt", finalClockInAt)
               .input("clockOutAt", finalClockOutAt)
               .input("status", finalStatus).query(`
-                UPDATE dbo.test_biometric_dtr
+                UPDATE dbo.HR_BiometricDTR
                 SET
                   clockInAt = @clockInAt,
                   clockOutAt = @clockOutAt,

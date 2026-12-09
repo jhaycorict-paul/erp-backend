@@ -210,7 +210,7 @@ async function importAttendanceRecords(
         .input("WorkCode", sql.Int, Number(record.workCode) || 0)
         .input("DeviceIp", sql.VarChar(45), DEVICE_IP)
         .query(`
-          INSERT INTO dbo.test_biometric_logs
+          INSERT INTO dbo.HR_BiometricLogs
           (
             employeeId,
             attendanceDateTime,
@@ -230,7 +230,7 @@ async function importAttendanceRecords(
           WHERE NOT EXISTS
           (
             SELECT 1
-            FROM dbo.test_biometric_logs
+            FROM dbo.HR_BiometricLogs
             WHERE employeeId = @EmployeeId
               AND attendanceDateTime =
                 CONVERT(DATETIME2(0), @AttendanceDateTime, 126)
