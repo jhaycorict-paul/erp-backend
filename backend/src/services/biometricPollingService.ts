@@ -1,13 +1,22 @@
-
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { connectDatabase, sql } from "../config/database.js";
 
 const execFileAsync = promisify(execFile);
 
-const DEVICE_IP = "192.168.0.16";
-const DEVICE_PORT = 4370;
+const BIOMETRIC_DEVICES = [
+  { name: "MB160", ip: "192.168.0.16", port: 4370 },
+  { name: "KF160-01", ip: "192.168.0.18", port: 4370 },
+  { name: "KF160-02", ip: "192.168.0.15", port: 4370 },
+];
+
 const POLLING_INTERVAL = 5000;
+
+interface BiometricDevice {
+  name: string;
+  ip: string;
+  port: number;
+}
 
 interface BiometricRecord {
   employeeId: string;
@@ -28,25 +37,31 @@ interface BiometricResponse {
   records: BiometricRecord[];
 }
 
+interface DevicePollingStatus {
+  lastSuccessfulPoll: string | null;
+  lastPollError: string | null;
+  isPolling: boolean;
+}
+
 let pollingStarted = false;
 let pollingInProgress = false;
 
-let lastSuccessfulPoll: string | null = null;
-let lastPollError: string | null = null;
+const deviceStatuses: Record<string, DevicePollingStatus> = {};
+
+for (const device of BIOMETRIC_DEVICES) {
+  deviceStatuses[device.ip] = {
+    lastSuccessfulPoll: null,
+    lastPollError: null,
+    isPolling: false,
+  };
+}
 
 function pad(value: number): string {
   return String(value).padStart(2, "0");
 }
 
 function buildAttendanceDateTime(record: BiometricRecord): string | null {
-  const {
-    year,
-    month,
-    day,
-    hour,
-    minute,
-    second,
-  } = record;
+  const { year, month, day, hour, minute, second } = record;
 
   if (
     !Number.isInteger(year) ||
@@ -60,11 +75,16 @@ function buildAttendanceDateTime(record: BiometricRecord): string | null {
   }
 
   if (
-    month < 1 || month > 12 ||
-    day < 1 || day > 31 ||
-    hour < 0 || hour > 23 ||
-    minute < 0 || minute > 59 ||
-    second < 0 || second > 59
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59 ||
+    second < 0 ||
+    second > 59
   ) {
     return null;
   }
@@ -82,7 +102,9 @@ function buildAttendanceDateTime(record: BiometricRecord): string | null {
   return `${year}-${pad(month)}-${pad(day)}T${pad(hour)}:${pad(minute)}:${pad(second)}`;
 }
 
-async function readDeviceAttendance(): Promise<BiometricRecord[]> {
+async function readDeviceAttendance(
+  device: BiometricDevice,
+): Promise<BiometricRecord[]> {
   const psScript = `
 $ErrorActionPreference = 'Stop'
 $zk = $null
@@ -90,12 +112,12 @@ $zk = $null
 try {
     $zk = New-Object -ComObject 'zkemkeeper.ZKEM.1'
 
-    if (-not $zk.Connect_Net("${DEVICE_IP}", ${DEVICE_PORT})) {
-        throw "Unable to connect to MB160."
+    if (-not $zk.Connect_Net("${device.ip}", ${device.port})) {
+        throw "Unable to connect to ${device.name}."
     }
 
     if (-not $zk.ReadGeneralLogData(1)) {
-        throw "Unable to read attendance data."
+        throw "Unable to read attendance data from ${device.name}."
     }
 
     $records = @()
@@ -173,7 +195,7 @@ finally {
   const response = JSON.parse(stdout.trim()) as BiometricResponse;
 
   if (!response.success) {
-    throw new Error("MB160 returned an unsuccessful response.");
+    throw new Error(`${device.name} returned an unsuccessful response.`);
   }
 
   if (!Array.isArray(response.records)) {
@@ -185,6 +207,7 @@ finally {
 
 async function importAttendanceRecords(
   records: BiometricRecord[],
+  deviceIp: string,
 ): Promise<{ inserted: number; skipped: number }> {
   const pool = await connectDatabase();
 
@@ -208,8 +231,7 @@ async function importAttendanceRecords(
         .input("VerifyMode", sql.Int, Number(record.verifyMode) || 0)
         .input("InOutMode", sql.Int, Number(record.inOutMode) || 0)
         .input("WorkCode", sql.Int, Number(record.workCode) || 0)
-        .input("DeviceIp", sql.VarChar(45), DEVICE_IP)
-        .query(`
+        .input("DeviceIp", sql.VarChar(45), deviceIp).query(`
           INSERT INTO dbo.HR_BiometricLogs
           (
             employeeId,
@@ -266,25 +288,44 @@ async function pollBiometricDevice(): Promise<void> {
   pollingInProgress = true;
 
   try {
-    const records = await readDeviceAttendance();
+    for (const device of BIOMETRIC_DEVICES) {
+      const status = deviceStatuses[device.ip];
 
-    const result = await importAttendanceRecords(records);
+      if (!status) {
+        console.error(
+          `[Biometric] No polling status found for ${device.name} (${device.ip}).`,
+        );
+        continue;
+      }
 
-    lastSuccessfulPoll = new Date().toISOString();
-    lastPollError = null;
+      status.isPolling = true;
 
-    if (result.inserted > 0) {
-      console.log(
-        `[Biometric] Imported ${result.inserted} new record(s). Skipped: ${result.skipped}.`,
-      );
+      try {
+        const records = await readDeviceAttendance(device);
+
+        const result = await importAttendanceRecords(records, device.ip);
+
+        status.lastSuccessfulPoll = new Date().toISOString();
+        status.lastPollError = null;
+
+        if (result.inserted > 0) {
+          console.log(
+            `[Biometric] ${device.name} (${device.ip}): Imported ${result.inserted} new record(s). Skipped: ${result.skipped}.`,
+          );
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+
+        status.lastPollError = message;
+
+        console.error(
+          `[Biometric] ${device.name} (${device.ip}) polling error:`,
+          message,
+        );
+      } finally {
+        status.isPolling = false;
+      }
     }
-  } catch (error) {
-    const message =
-      error instanceof Error ? error.message : String(error);
-
-    lastPollError = message;
-
-    console.error("[Biometric] Polling error:", message);
   } finally {
     pollingInProgress = false;
   }
@@ -298,7 +339,7 @@ export function startBiometricPolling(): void {
   pollingStarted = true;
 
   console.log(
-    `[Biometric] Background polling started. Interval: ${POLLING_INTERVAL / 1000} seconds.`,
+    `[Biometric] Background polling started. Devices: ${BIOMETRIC_DEVICES.length}. Interval: ${POLLING_INTERVAL / 1000} seconds.`,
   );
 
   void pollBiometricDevice();
@@ -309,12 +350,28 @@ export function startBiometricPolling(): void {
 }
 
 export function getBiometricPollingStatus() {
+  const mb160Status = deviceStatuses["192.168.0.16"] ?? {
+    lastSuccessfulPoll: null,
+    lastPollError: null,
+    isPolling: false,
+  };
+
   return {
     pollingStarted,
     pollingInProgress,
     pollingIntervalMs: POLLING_INTERVAL,
-    deviceIp: DEVICE_IP,
-    lastSuccessfulPoll,
-    lastPollError,
+
+    // Keep these existing fields for compatibility.
+    deviceIp: "192.168.0.16",
+    lastSuccessfulPoll: mb160Status.lastSuccessfulPoll,
+    lastPollError: mb160Status.lastPollError,
+
+    // New individual device statuses.
+    devices: BIOMETRIC_DEVICES.map((device) => ({
+      name: device.name,
+      ip: device.ip,
+      port: device.port,
+      ...deviceStatuses[device.ip],
+    })),
   };
 }
